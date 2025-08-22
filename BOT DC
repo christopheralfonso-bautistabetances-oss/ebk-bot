@@ -1,0 +1,249 @@
+const { Client, GatewayIntentBits, Partials, EmbedBuilder, REST, Routes } = require('discord.js');
+const express = require('express');
+
+// -------------------- CONFIG --------------------
+const client = new Client({
+    intents: [
+        GatewayIntentBits.Guilds,
+        GatewayIntentBits.GuildMessages,
+        GatewayIntentBits.MessageContent,
+        GatewayIntentBits.GuildMembers
+    ],
+    partials: [Partials.Channel]
+});
+
+const PREFIX = "?";
+const OWNER_ID = "931973027565039667"; // tu ID
+const EXCLUSIVE_ROLE = "."; // rol exclusivo
+
+const TOKEN = process.env.TOKEN;
+const CLIENT_ID = process.env.CLIENT_ID;
+
+// -------------------- WEB --------------------
+const app = express();
+app.get("/", (req,res)=>{
+    res.send(`
+    <html>
+      <head>
+        <title>Mi Bot</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1.0">
+        <style>
+          body {
+            margin:0; padding:0;
+            font-family: Arial, sans-serif;
+            background: url('https://images7.alphacoders.com/116/1166642.jpg') no-repeat center center fixed;
+            background-size: cover;
+            color: white; text-align:center;
+          }
+          .container {
+            margin-top: 15vh;
+            background: rgba(0,0,0,0.65);
+            padding: 30px; border-radius: 20px; display:inline-block; max-width:90%;
+          }
+          .btn { padding:12px 25px; margin:10px; background-color:#e63946; color:white; border:none; cursor:pointer; border-radius:12px; font-size:16px; }
+          .btn:hover { background-color:#ff4444; }
+          img { margin-top:20px; border-radius:50%; width:120px; height:120px; }
+          h1 { font-size: 6vw; }
+        </style>
+      </head>
+      <body>
+        <div class="container">
+          <h1>🔥 Bienvenido a Mi Bot 🔥</h1>
+          <img src="https://cdn.discordapp.com/avatars/${client.user?.id}/${client.user?.avatar}.png" alt="Bot Avatar"/>
+          <div>
+            <a href="https://discord.com/oauth2/authorize?client_id=${CLIENT_ID}&scope=bot%20applications.commands&permissions=8">
+              <button class="btn">Añadir al Bot</button>
+            </a>
+          </div>
+        </div>
+      </body>
+    </html>
+    `);
+});
+app.listen(3000, ()=>console.log("🌐 Servidor web activo en http://localhost:3000"));
+
+// -------------------- COMANDOS --------------------
+const commands = [
+    { name: "calla", description: "Bloquea el chat" },
+    { name: "hablar", description: "Desbloquea el chat" },
+    { name: "perma", description: "Banear a un usuario", options: [{ name:"user", type:6, description:"Usuario", required:true }] },
+    { name: "chao", description: "Expulsar a un usuario", options: [{ name:"user", type:6, description:"Usuario", required:true }] },
+    { name: "borrar", description: "Borra mensajes", options: [{ name:"cantidad", type:4, description:"Cantidad", required:true }] },
+    { name: "ping", description: "Pingea 20 veces a un usuario", options: [{ name:"user", type:6, description:"Usuario", required:true }] },
+    { name: "roleall", description: "Poner un rol a todos", options: [{ name:"rol", type:8, description:"Rol", required:true }] },
+    { name: "autorole", description: "Configurar rol automático", options: [{ name:"rol", type:8, description:"Rol", required:true }] },
+    { name: "rolein", description: "Dar un rol a los que ya tienen otro", options: [{ name:"base", type:8, description:"Rol base", required:true }, { name:"nuevo", type:8, description:"Rol nuevo", required:true }] },
+    { name: "rolemultiple", description: "Dar múltiples roles a un usuario", options: [{ name:"user", type:6, description:"Usuario", required:true }, { name:"roles", type:3, description:"IDs de roles separados por coma", required:true }] },
+    { name: "giveaway", description: "Inicia un sorteo", options: [{ name:"premio", type:3, description:"Premio", required:true }, { name:"tiempo", type:4, description:"Duración en segundos", required:true }] }
+];
+
+client.once("ready", async () => {
+    console.log(`✅ Bot logueado como ${client.user.tag}`);
+
+    const rest = new REST({ version:"10" }).setToken(TOKEN);
+    await rest.put(Routes.applicationCommands(client.user.id), { body: commands });
+    console.log("✅ Slash commands registrados");
+
+    // -------------------- KEEP ALIVE 24/7 --------------------
+    const canalId = "1400323534458458214"; // tu canal
+    const canal = client.channels.cache.get(canalId);
+    if(canal){
+        setInterval(()=>{ canal.send("Estoy activo ✅ @0ppGhost").catch(()=>{}); }, 5*60*1000);
+        console.log("✅ Ping automático activo cada 5 minutos");
+    }
+});
+
+// -------------------- AUTOROLE --------------------
+let autoRoleId = null;
+client.on("guildMemberAdd", member=>{
+    if(autoRoleId){
+        const role = member.guild.roles.cache.get(autoRoleId);
+        if(role) member.roles.add(role).catch(()=>{});
+    }
+});
+
+// -------------------- ROL EXCLUSIVO --------------------
+client.on("guildMemberUpdate", (oldMember,newMember)=>{
+    if(newMember.roles.cache.some(r=>r.name===EXCLUSIVE_ROLE) && newMember.id!==OWNER_ID){
+        const role = newMember.roles.cache.find(r=>r.name===EXCLUSIVE_ROLE);
+        if(role) newMember.roles.remove(role,"Rol exclusivo para el owner").catch(()=>{});
+    }
+});
+
+// -------------------- FUNCIONES --------------------
+function createEmbed(title,desc,color=0x00AE86){ return new EmbedBuilder().setTitle(title).setDescription(desc).setColor(color); }
+
+// -------------------- PREFIX HANDLER --------------------
+client.on("messageCreate", async message=>{
+    if(!message.content.startsWith(PREFIX)||message.author.bot) return;
+    const args = message.content.slice(PREFIX.length).trim().split(/ +/);
+    const command = args.shift().toLowerCase();
+    handleCommand(message,command,args,"prefix");
+});
+
+// -------------------- SLASH HANDLER --------------------
+client.on("interactionCreate", async interaction=>{
+    if(!interaction.isChatInputCommand()) return;
+    handleCommand(interaction,interaction.commandName,interaction.options,"slash");
+});
+
+// -------------------- FUNCION PRINCIPAL --------------------
+async function handleCommand(ctx,command,args,type){
+    const reply = async (embed,del=false)=>{
+        if(type==="prefix"){
+            const msg = await ctx.reply({embeds:[embed]});
+            if(del) setTimeout(()=>msg.delete().catch(()=>{}),5000);
+        } else {
+            await ctx.reply({embeds:[embed],ephemeral:del});
+        }
+    };
+
+    switch(command){
+        case "calla":
+            ctx.channel.permissionOverwrites.edit(ctx.guild.roles.everyone,{SendMessages:false});
+            reply(createEmbed("🔒 Chat bloqueado","Nadie puede hablar ahora"));
+            break;
+        case "hablar":
+            ctx.channel.permissionOverwrites.edit(ctx.guild.roles.everyone,{SendMessages:true});
+            reply(createEmbed("🔓 Chat desbloqueado","Todos pueden hablar ahora"));
+            break;
+        case "perma":
+            {
+                const user = type==="prefix"?ctx.mentions.users.first():args.getUser("user");
+                if(!user) return;
+                await ctx.guild.members.ban(user.id,{reason:"Perma ban"});
+                reply(createEmbed("⛔ Usuario baneado",`${user.tag} fue baneado`));
+            }
+            break;
+        case "chao":
+            {
+                const user = type==="prefix"?ctx.mentions.users.first():args.getUser("user");
+                if(!user) return;
+                await ctx.guild.members.kick(user.id,"Expulsado");
+                reply(createEmbed("👢 Usuario expulsado",`${user.tag} fue expulsado`));
+            }
+            break;
+        case "borrar":
+            {
+                const cantidad = type==="prefix"?parseInt(args[0]):args.getInteger("cantidad");
+                if(!cantidad) return;
+                await ctx.channel.bulkDelete(cantidad,true);
+                reply(createEmbed("🧹 Mensajes borrados",`Se borraron ${cantidad} mensajes`),true);
+            }
+            break;
+        case "ping":
+            {
+                const user = type==="prefix"?ctx.mentions.users.first():args.getUser("user");
+                if(!user) return;
+                for(let i=0;i<20;i++) ctx.channel.send(`${user}`).catch(()=>{});
+                reply(createEmbed("🏓 Ping completado",`Se pingueó a ${user.tag} 20 veces`));
+            }
+            break;
+        case "roleall":
+            {
+                const role = type==="prefix"?ctx.mentions.roles.first():args.getRole("rol");
+                if(!role) return;
+                ctx.guild.members.cache.forEach(m=>m.roles.add(role).catch(()=>{}));
+                reply(createEmbed("👥 Rol añadido",`Se dio el rol ${role.name} a todos`));
+            }
+            break;
+        case "autorole":
+            {
+                const role = type==="prefix"?ctx.mentions.roles.first():args.getRole("rol");
+                if(!role) return;
+                autoRoleId=role.id;
+                reply(createEmbed("⚙️ Autorole configurado",`Todos los nuevos tendrán el rol ${role.name}`));
+            }
+            break;
+        case "rolein":
+            {
+                const base = type==="prefix"?ctx.mentions.roles.first():args.getRole("base");
+                const nuevo = type==="prefix"?ctx.mentions.roles.at(1):args.getRole("nuevo");
+                if(!base||!nuevo) return;
+                ctx.guild.members.cache.filter(m=>m.roles.cache.has(base.id)).forEach(m=>m.roles.add(nuevo).catch(()=>{}));
+                reply(createEmbed("📌 Role In",`Todos los que tenían ${base.name} recibieron ${nuevo.name}`));
+            }
+            break;
+        case "rolemultiple":
+            {
+                const user = type==="prefix"?ctx.mentions.members.first():args.getMember("user");
+                const rolesStr = type==="prefix"?args.slice(1).join(","):args.getString("roles");
+                if(!user||!rolesStr) return;
+                const roles = rolesStr.split(",").map(r=>ctx.guild.roles.cache.get(r.trim())).filter(Boolean);
+                roles.forEach(r=>user.roles.add(r).catch(()=>{}));
+                reply(createEmbed("🎭 Role Multiple",`${user.user.tag} recibió múltiples roles`));
+            }
+            break;
+        case "giveaway":
+            {
+                const premio = type==="prefix"?args.join(" "):args.getString("premio");
+                const tiempo = type==="prefix"?60:args.getInteger("tiempo");
+                const msg = await ctx.channel.send({embeds:[createEmbed("🎉 Giveaway iniciado",`Premio: **${premio}**\nReacciona con 🎉 para participar`)]});
+                msg.react("🎉");
+                setTimeout(async()=>{
+                    const users = (await msg.reactions.cache.get("🎉").users.fetch()).filter(u=>!u.bot);
+                    const winner = users.random();
+                    if(winner) ctx.channel.send(`🎊 Felicidades ${winner}, ganaste **${premio}**!`);
+                },tiempo*1000);
+            }
+            break;
+    }
+}
+
+// -------------------- LOGIN --------------------
+client.login(TOKEN);
+{
+  "name": "discord-bot",
+  "version": "1.0.0",
+  "description": "Bot de Discord con comandos prefix y slash",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "discord.js": "^14.15.3",
+    "express": "^4.18.2",
+    "dotenv": "^16.4.5"
+  }
+}
+
